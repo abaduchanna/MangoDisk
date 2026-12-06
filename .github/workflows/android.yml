@@ -4,6 +4,9 @@ on:
     branches: [android-apk]
   workflow_dispatch: {}
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -48,6 +51,26 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MangoDisk-1.2.0-android-${{ env.APK_KIND }}
+          name: MangoDisk-android-${{ env.APK_KIND }}
           path: ${{ env.APK_PATH }}
           if-no-files-found: error
+
+      - name: Publish release (android-v<version>)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          VER=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
+          TAG="android-v${VER}"
+          mkdir -p rel
+          if [ -d "$APK_PATH" ]; then
+            for f in "$APK_PATH"/*.apk; do cp "$f" "rel/MangoDisk-${VER}-android-$(basename "$f" .apk | sed 's/app-//; s/-debug//').apk"; done
+          else
+            cp "$APK_PATH" "rel/MangoDisk-${VER}-android-universal.apk"
+          fi
+          ls -la rel
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" rel/*.apk --clobber
+          else
+            gh release create "$TAG" rel/*.apk --target "$GITHUB_SHA" --title "MangoDisk Android ${VER}"               --notes "MangoDisk Android Edition ${VER}. Install the universal APK (arm64 + armv7). See the android-apk branch README for what changed."
+          fi

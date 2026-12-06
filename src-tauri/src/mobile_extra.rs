@@ -124,3 +124,41 @@ pub fn mobile_dupes_cancel() {
     DUPES.cancel.store(true, Ordering::Relaxed);
     ANALYZE.cancel.store(true, Ordering::Relaxed);
 }
+
+// ---- v1.3: resource usage (desktop "Resource Usage and Memory" parity) ----
+#[derive(Serialize)]
+pub struct SystemInfo {
+    mem_total: u64,
+    mem_available: u64,
+    swap_total: u64,
+    swap_free: u64,
+    cpu_cores: u64,
+    uptime_secs: u64,
+}
+
+fn meminfo_kb(text: &str, key: &str) -> u64 {
+    text.lines()
+        .find(|l| l.starts_with(key))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0)
+        * 1024
+}
+
+#[command]
+pub fn mobile_system_info() -> SystemInfo {
+    let mi = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let up = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
+    SystemInfo {
+        mem_total: meminfo_kb(&mi, "MemTotal:"),
+        mem_available: meminfo_kb(&mi, "MemAvailable:"),
+        swap_total: meminfo_kb(&mi, "SwapTotal:"),
+        swap_free: meminfo_kb(&mi, "SwapFree:"),
+        cpu_cores: std::thread::available_parallelism().map(|n| n.get() as u64).unwrap_or(0),
+        uptime_secs: up
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0) as u64,
+    }
+}

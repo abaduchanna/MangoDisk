@@ -31,7 +31,8 @@ pub fn run() {
         mobile_cleaner::mobile_clean_app_cache,
             mobile_extra::mobile_analyze_start, mobile_extra::mobile_analyze_status,
             mobile_extra::mobile_dupes_start, mobile_extra::mobile_dupes_status,
-            mobile_extra::mobile_dupes_cancel
+            mobile_extra::mobile_dupes_cancel,
+            mobile_extra::mobile_system_info
     ]);
 
     builder

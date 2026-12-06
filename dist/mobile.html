@@ -37,6 +37,7 @@
         <button class="tab" data-tab="analyze">Analyze</button>
         <button class="tab" data-tab="dupes">Duplicates</button>
         <button class="tab" data-tab="apps">Apps</button>
+        <button class="tab" data-tab="system">System</button>
         <button class="tab" data-tab="history">History</button>
       </nav>
 
@@ -139,6 +140,27 @@
           <p class="muted">Size shown is the app package (APK). Uninstalling opens the Android confirmation screen.</p>
         </section>
         <div id="appList"></div>
+      </div>
+
+      <div id="tab-system" class="panel hidden">
+        <section class="card">
+          <div class="row"><h2>Memory</h2><span id="sysRamPct" class="mono big-num">–</span></div>
+          <div class="bar"><div id="sysRamFill" class="bar-fill"></div></div>
+          <div class="stats">
+            <div><span id="sysRamUsed">–</span><label>Used</label></div>
+            <div><span id="sysRamFree">–</span><label>Available</label></div>
+            <div><span id="sysRamTotal">–</span><label>Total</label></div>
+          </div>
+          <p class="muted">Updates every 2 seconds while this tab is open. Android manages app memory itself; close heavy apps from Recents to free RAM.</p>
+        </section>
+        <section class="card">
+          <h2>Device</h2>
+          <div class="stats">
+            <div><span id="sysCores">–</span><label>CPU cores</label></div>
+            <div><span id="sysSwap">–</span><label>Swap used</label></div>
+            <div><span id="sysUptime">–</span><label>Uptime</label></div>
+          </div>
+        </section>
       </div>
 
       <div id="tab-history" class="panel hidden">

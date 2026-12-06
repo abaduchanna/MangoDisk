@@ -33,6 +33,28 @@ fn is_temp_ext(name: &str) -> bool {
         || lower == ".ds_store"
 }
 
+// v1.3 (desktop Deep Cleanup parity, Android-safe subset)
+// Rebuildable developer folders: deleting them only costs a re-download/rebuild.
+const DEV_DIR_NAMES: &[&str] = &[
+    "node_modules", "__pycache__", ".pytest_cache", ".gradle", ".dart_tool", ".next", ".nuxt",
+    ".parcel-cache", ".mypy_cache", ".tox",
+];
+
+fn ext_lower(name: &str) -> String {
+    name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default()
+}
+
+fn is_installer(name: &str) -> bool {
+    matches!(ext_lower(name).as_str(), "apk" | "apks" | "xapk" | "apkm")
+}
+
+fn is_ai_model(name: &str) -> bool {
+    matches!(
+        ext_lower(name).as_str(),
+        "gguf" | "ggml" | "safetensors" | "ckpt" | "onnx" | "tflite" | "pte" | "mlmodel"
+    )
+}
+
 fn is_junk_meta(name: &str) -> bool {
     matches!(name.to_lowercase().as_str(), "thumbs.db" | ".ds_store" | "desktop.ini")
 }
@@ -67,12 +89,13 @@ static SCAN: LazyLock<ScanState> = LazyLock::new(|| ScanState {
     result: Mutex::new(None),
 });
 
+const CATEGORIES: &[&str] = &[
+    "temp_logs", "caches", "junk_meta", "empty_dirs", "apk_installers", "dev_artifacts",
+    "ai_models", "large_files",
+];
+
 struct Walker {
-    temp_logs: Vec<JunkEntry>,
-    caches: Vec<JunkEntry>,
-    junk_meta: Vec<JunkEntry>,
-    empty_dirs: Vec<JunkEntry>,
-    large_files: Vec<JunkEntry>,
+    lists: HashMap<String, Vec<JunkEntry>>,
     counts: HashMap<String, u64>,
     bytes: HashMap<String, u64>,
     files_seen: u64,
@@ -83,11 +106,7 @@ struct Walker {
 impl Walker {
     fn new() -> Self {
         Walker {
-            temp_logs: Vec::new(),
-            caches: Vec::new(),
-            junk_meta: Vec::new(),
-            empty_dirs: Vec::new(),
-            large_files: Vec::new(),
+            lists: CATEGORIES.iter().map(|c| (c.to_string(), Vec::new())).collect(),
             counts: HashMap::new(),
             bytes: HashMap::new(),
             files_seen: 0,
@@ -99,13 +118,9 @@ impl Walker {
     fn push(&mut self, cat: &str, e: JunkEntry) {
         *self.counts.entry(cat.to_string()).or_insert(0) += 1;
         *self.bytes.entry(cat.to_string()).or_insert(0) += e.size;
-        let list = match cat {
-            "temp_logs" => &mut self.temp_logs,
-            "caches" => &mut self.caches,
-            "junk_meta" => &mut self.junk_meta,
-            "empty_dirs" => &mut self.empty_dirs,
-            "large_files" => &mut self.large_files,
-            _ => return,
+        let list = match self.lists.get_mut(cat) {
+            Some(l) => l,
+            None => return,
         };
         if list.len() < MAX_ENTRIES_PER_CAT {
             list.push(e);
@@ -119,7 +134,7 @@ impl Walker {
                         list[max_i] = e;
                     }
                 }
-            } else {
+            } else if cat != "dev_artifacts" && cat != "ai_models" && cat != "apk_installers" {
                 self.truncated = true;
             }
         }
@@ -194,6 +209,15 @@ fn scan_worker() {
                 if rel.as_os_str().is_empty() && SKIP_SEGMENTS.contains(&lower.as_str()) {
                     continue;
                 }
+                if DEV_DIR_NAMES.contains(&lower.as_str()) {
+                    // one entry for the whole rebuildable folder; never descend
+                    let (size, _) = dir_size(&child_abs, 40_000);
+                    w.push(
+                        "dev_artifacts",
+                        JunkEntry { path: child_abs.to_string_lossy().to_string(), size },
+                    );
+                    continue;
+                }
                 queue.push_back((child_abs, child_rel));
             } else if ft.is_file() {
                 child_count += 1;
@@ -201,6 +225,14 @@ fn scan_worker() {
                 SCAN.scanned.store(w.files_seen, Ordering::Relaxed);
                 let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let je = JunkEntry { path: child_abs.to_string_lossy().to_string(), size };
+                if is_installer(&name) {
+                    w.push("apk_installers", je);
+                    continue;
+                }
+                if is_ai_model(&name) && size >= 1024 * 1024 {
+                    w.push("ai_models", je);
+                    continue;
+                }
                 if size >= LARGE_FILE_MIN {
                     w.push("large_files", je);
                     continue;
@@ -223,7 +255,11 @@ fn scan_worker() {
     }
 
     // sort large files desc for display (biggest space hogs first)
-    w.large_files.sort_by(|a, b| b.size.cmp(&a.size));
+    for key in ["large_files", "dev_artifacts", "ai_models", "apk_installers"] {
+        if let Some(l) = w.lists.get_mut(key) {
+            l.sort_by(|a, b| b.size.cmp(&a.size));
+        }
+    }
 
     let total = w.bytes.values().sum::<u64>();
     let result = ScanResult {
@@ -232,15 +268,7 @@ fn scan_worker() {
         total_reclaimable: total,
         counts: w.counts,
         bytes: w.bytes,
-        categories: [
-            ("temp_logs".to_string(), w.temp_logs),
-            ("caches".to_string(), w.caches),
-            ("junk_meta".to_string(), w.junk_meta),
-            ("empty_dirs".to_string(), w.empty_dirs),
-            ("large_files".to_string(), w.large_files),
-        ]
-        .into_iter()
-        .collect(),
+        categories: w.lists,
         truncated: w.truncated,
         stopped_early: w.stopped_early,
     };

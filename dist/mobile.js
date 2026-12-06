@@ -7,6 +7,9 @@ const CATS = {
   caches: { label: "Cache contents", hint: "files inside .cache / .thumbnails / .recycle folders", def: true },
   junk_meta: { label: "System junk metadata", hint: "thumbs.db, .ds_store, desktop.ini", def: true },
   empty_dirs: { label: "Empty folders", hint: "directories with nothing inside", def: true },
+  apk_installers: { label: "App installers (APK)", hint: "downloaded .apk/.apks/.xapk files; the installed apps stay", def: true },
+  dev_artifacts: { label: "Developer build folders", hint: "node_modules, __pycache__, .gradle … rebuildable", def: false },
+  ai_models: { label: "AI models", hint: ".gguf .safetensors .onnx .tflite … review before deleting", def: false },
   large_files: { label: "Large files (50 MB+)", hint: "review carefully — NOT selected by default", def: false },
 };
 
@@ -481,3 +484,29 @@ $("appSys").addEventListener("change", renderApps);
 
 refreshPerm();
 refreshOverview();
+
+/* =====================  v1.3: System (resource usage)  ===================== */
+let sysTimer = null;
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return (d ? d + "d " : "") + h + "h " + m + "m";
+}
+async function refreshSystem() {
+  try {
+    const i = await invoke("mobile_system_info");
+    const used = Math.max(0, i.mem_total - i.mem_available);
+    const pct = i.mem_total ? (100 * used) / i.mem_total : 0;
+    $("sysRamFill").style.width = pct.toFixed(1) + "%";
+    $("sysRamPct").textContent = pct.toFixed(0) + "%";
+    $("sysRamUsed").textContent = fmt(used);
+    $("sysRamFree").textContent = fmt(i.mem_available);
+    $("sysRamTotal").textContent = fmt(i.mem_total);
+    $("sysSwap").textContent = i.swap_total ? fmt(i.swap_total - i.swap_free) + " / " + fmt(i.swap_total) : "none";
+    $("sysCores").textContent = i.cpu_cores || "–";
+    $("sysUptime").textContent = fmtUptime(i.uptime_secs);
+  } catch (e) { /* keep last values */ }
+}
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
+  clearInterval(sysTimer); sysTimer = null;
+  if (b.dataset.tab === "system") { refreshSystem(); sysTimer = setInterval(refreshSystem, 2000); }
+}));

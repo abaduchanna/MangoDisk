@@ -10,3 +10,5 @@ src-tauri/gen/android/build/
 src-tauri/gen/android/app/build/
 src-tauri/gen/android/buildSrc/build/
 src-tauri/gen/android/local.properties
+build.log
+chunk2.log

@@ -53,3 +53,9 @@ Android packaging and the mobile cleaning engine.
 - **Apps**: list installed apps, search/sort, uninstall via the system confirmation screen.
 - **History**: log of cleans, duplicate removals and uninstalls (stored only on the device).
 - Compatibility: Android 7+ (minSdk 24), arm64 + armv7 universal APK (Redmi A3, Redmi Note 10 / MIUI & HyperOS, and other brands). Android 7–10 use the classic storage permission; Android 11+ uses All-files access.
+
+## v1.3.0 — closer to the desktop app
+- **Deep Clean** gains three desktop categories: **App installers** (downloaded .apk/.apks/.xapk files), **Developer build folders** (node_modules, \_\_pycache\_\_, .gradle … rebuildable) and **AI models** (.gguf, .safetensors, .onnx, .tflite). Installers are pre-selected; the other two are review-first.
+- **System** tab: live memory usage (used / available / total), swap, CPU cores and uptime — the Android counterpart of the desktop Resource Usage panel.
+- Not possible on Android by platform design (desktop-only): startup items, system optimization/maintenance, and other apps' private caches.
+- Every build on this branch now publishes a GitHub Release automatically.
