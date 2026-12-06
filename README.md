@@ -59,3 +59,11 @@ Android packaging and the mobile cleaning engine.
 - **System** tab: live memory usage (used / available / total), swap, CPU cores and uptime — the Android counterpart of the desktop Resource Usage panel.
 - Not possible on Android by platform design (desktop-only): startup items, system optimization/maintenance, and other apps' private caches.
 - Every build on this branch now publishes a GitHub Release automatically.
+
+## iPhone / iPad (iOS 16+)
+`MangoDisk-<version>-iOS.ipa` on the [Releases](../../releases?q=ios) page — an unsigned IPA, the usual way open-source iOS apps ship on GitHub. Install it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) and your Apple ID (free IDs refresh every 7 days; AltStore does it for you).
+
+iOS sandboxes every app, so no iPhone app can clean other apps' caches. MangoDisk for iOS does what iOS allows: storage overview, **photo-library cleanup** (large videos, screenshots, exact duplicate photos/videos — the oldest copy is kept and deletions go to Recently Deleted), its own cache, and a local history. Source: [`ios/`](ios).
+
+## macOS
+The desktop app itself (from `main`) is built for macOS (universal, Apple Silicon + Intel) and published as `macos-v<version>` on the [Releases](../../releases?q=macos) page. It is ad-hoc signed, not notarized: first launch is right-click › Open › Open.

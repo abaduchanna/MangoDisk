@@ -1,0 +1,43 @@
+name: ios-ipa
+on:
+  push:
+    branches: [android-apk]
+    paths: [ "ios/**", ".github/workflows/ios.yml", "src-tauri/tauri.conf.json" ]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned IPA (sideload with AltStore / Sideloadly)
+        working-directory: ios
+        run: |
+          VER=$(python3 -c "import json;print(json.load(open('../src-tauri/tauri.conf.json'))['version'])")
+          echo "VER=$VER" >> $GITHUB_ENV
+          sips -z 1024 1024 ../src-tauri/icons/icon.png --out MangoDisk/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          brew install xcodegen >/dev/null
+          sed -i '' "s/MARKETING_VERSION: \"0.0.0\"/MARKETING_VERSION: \"${VER}\"/; s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"${GITHUB_RUN_NUMBER}\"/" project.yml
+          xcodegen generate
+          xcodebuild -project MangoDisk.xcodeproj -scheme MangoDisk -sdk iphoneos -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -25
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MangoDisk.app Payload/
+          zip -qry "../MangoDisk-${VER}-iOS.ipa" Payload
+          ls -la ..
+      - name: Publish release (ios-v<version>)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="ios-v${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" MangoDisk-*-iOS.ipa --clobber
+          else
+            gh release create "$TAG" MangoDisk-*-iOS.ipa --target "$GITHUB_SHA" --title "MangoDisk ${VER} for iPhone / iPad" --notes "Unsigned IPA (iOS 16+). Sideload with AltStore or Sideloadly using your Apple ID (free accounts refresh every 7 days; AltStore does it automatically).
+
+          iOS lets an app clean only what it can reach: storage overview, photo-library cleanup (large videos, screenshots, exact duplicates; deletions go to Recently Deleted), MangoDisk's own cache, and a local history."
+          fi

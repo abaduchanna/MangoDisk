@@ -12,3 +12,6 @@ src-tauri/gen/android/buildSrc/build/
 src-tauri/gen/android/local.properties
 build.log
 chunk2.log
+ios/*.xcodeproj/
+ios/build/
+ios/Payload/
