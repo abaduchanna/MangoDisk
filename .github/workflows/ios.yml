@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build unsigned IPA (sideload with AltStore / Sideloadly)
         working-directory: ios
+        shell: bash -eo pipefail {0}
         run: |
           VER=$(python3 -c "import json;print(json.load(open('../src-tauri/tauri.conf.json'))['version'])")
           echo "VER=$VER" >> $GITHUB_ENV

@@ -92,10 +92,17 @@ final class Store: ObservableObject {
             }
             vids.sort { $0.size > $1.size }
             shots.sort { $0.size > $1.size }
-            let dupes = groups.values
-                .filter { $0.count > 1 }
-                .map { $0.sorted { ($0.asset.creationDate ?? .distantPast) < ($1.asset.creationDate ?? .distantPast) } }
-                .sorted { $0[0].size * Int64($0.count - 1) > $1[0].size * Int64($1.count - 1) }
+            func oldestFirst(_ g: [Item]) -> [Item] {
+                g.sorted { (x: Item, y: Item) -> Bool in
+                    let dx: Date = x.asset.creationDate ?? Date.distantPast
+                    let dy: Date = y.asset.creationDate ?? Date.distantPast
+                    return dx < dy
+                }
+            }
+            func wasted(_ g: [Item]) -> Int64 { g[0].size * Int64(g.count - 1) }
+            var dupes: [[Item]] = []
+            for g in groups.values where g.count > 1 { dupes.append(oldestFirst(g)) }
+            dupes.sort { (a: [Item], b: [Item]) -> Bool in wasted(a) > wasted(b) }
             return (Array(vids.prefix(300)), shots, dupes)
         }.value
         videos = r.0
