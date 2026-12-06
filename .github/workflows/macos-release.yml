@@ -1,0 +1,55 @@
+name: macOS release (fork build)
+
+# Builds the upstream desktop app for macOS (universal: Apple Silicon + Intel)
+# and attaches the DMG to a "macos-v<version>" release. Ad-hoc signed, not
+# notarized (no Apple Developer account): first launch is right-click > Open.
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ "**.md" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build universal DMG
+        run: |
+          pnpm tauri build --target universal-apple-darwin --bundles app,dmg --config '{
+            "build": { "beforeBuildCommand": "pnpm build:frontend && node scripts/build-privileged.mjs --release" },
+            "bundle": { "createUpdaterArtifacts": false, "macOS": { "signingIdentity": "-" } }
+          }'
+      - name: Collect
+        run: |
+          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "VER=$VER" >> $GITHUB_ENV
+          mkdir -p rel
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "rel/MangoDisk-${VER}-macOS-universal.dmg"
+          ls -la rel
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="macos-v${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" rel/*.dmg --clobber
+          else
+            gh release create "$TAG" rel/*.dmg --target "$GITHUB_SHA" --title "MangoDisk ${VER} for macOS" --notes "MangoDisk desktop ${VER} for macOS (universal: Apple Silicon + Intel), built from this fork. Original app by harry0703 (https://github.com/harry0703/MangoDisk).
+
+          Not notarized (no Apple Developer account): drag MangoDisk to Applications, then right-click it > Open > Open the first time (or System Settings > Privacy & Security > Open Anyway)."
+          fi
