@@ -25,7 +25,7 @@ clean report shows exactly what was removed.
 
 ## Install
 
-1. Grab the APK from [Releases](../../releases) (e.g. `MangoDisk-1.1.7-android-arm64.apk`).
+1. Grab the APK from the [latest all-platforms release](../../releases/tag/mangodisk-latest) (`MangoDisk-<version>-android-universal.apk`).
 2. Allow "Install unknown apps" for your browser/file manager.
 3. Launch MangoDisk and grant **All files access** when prompted.
 

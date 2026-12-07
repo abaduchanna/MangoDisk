@@ -38,7 +38,17 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" MangoDisk-*-iOS.ipa --clobber
           else
-            gh release create "$TAG" MangoDisk-*-iOS.ipa --target "$GITHUB_SHA" --title "MangoDisk ${VER} for iPhone / iPad" --notes "Unsigned IPA (iOS 16+). Sideload with AltStore or Sideloadly using your Apple ID (free accounts refresh every 7 days; AltStore does it automatically).
+            gh release create "$TAG" MangoDisk-*-iOS.ipa --target "$GITHUB_SHA" --latest=false --title "MangoDisk ${VER} for iPhone / iPad" --notes "Unsigned IPA (iOS 16+). Sideload with AltStore or Sideloadly using your Apple ID (free accounts refresh every 7 days; AltStore does it automatically).
 
           iOS lets an app clean only what it can reach: storage overview, photo-library cleanup (large videos, screenshots, exact duplicates; deletions go to Recently Deleted), MangoDisk's own cache, and a local history."
           fi
+      - name: Update combined release (mangodisk-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ALL=mangodisk-latest
+          gh release view "$ALL" >/dev/null 2>&1 || gh release create "$ALL" --target "$GITHUB_SHA" --title "MangoDisk - all platforms" --notes-file .github/combined-release-notes.md || true
+          gh release view "$ALL" --json assets -q '.assets[].name' | grep -- '-iOS\.ipa$' | while read -r a; do gh release delete-asset "$ALL" "$a" -y; done
+          gh release upload "$ALL" MangoDisk-*-iOS.ipa --clobber
+          gh release edit "$ALL" --latest

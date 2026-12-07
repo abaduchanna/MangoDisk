@@ -72,5 +72,16 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" rel/*.apk --clobber
           else
-            gh release create "$TAG" rel/*.apk --target "$GITHUB_SHA" --title "MangoDisk Android ${VER}"               --notes "MangoDisk Android Edition ${VER}. Install the universal APK (arm64 + armv7). See the android-apk branch README for what changed."
+            gh release create "$TAG" rel/*.apk --target "$GITHUB_SHA" --latest=false --title "MangoDisk Android ${VER}" --notes "MangoDisk Android Edition ${VER}. Install the universal APK (arm64 + armv7). See the android-apk branch README for what changed."
           fi
+
+      - name: Update combined release (mangodisk-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ALL=mangodisk-latest
+          gh release view "$ALL" >/dev/null 2>&1 || gh release create "$ALL" --target "$GITHUB_SHA" --title "MangoDisk - all platforms" --notes-file .github/combined-release-notes.md || true
+          gh release view "$ALL" --json assets -q '.assets[].name' | grep -- '-android-' | while read -r a; do gh release delete-asset "$ALL" "$a" -y; done
+          gh release upload "$ALL" rel/*.apk --clobber
+          gh release edit "$ALL" --latest
