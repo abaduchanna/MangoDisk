@@ -49,7 +49,17 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" rel/*.dmg --clobber
           else
-            gh release create "$TAG" rel/*.dmg --target "$GITHUB_SHA" --title "MangoDisk ${VER} for macOS" --notes "MangoDisk desktop ${VER} for macOS (universal: Apple Silicon + Intel), built from this fork. Original app by harry0703 (https://github.com/harry0703/MangoDisk).
+            gh release create "$TAG" rel/*.dmg --target "$GITHUB_SHA" --latest=false --title "MangoDisk ${VER} for macOS" --notes "MangoDisk desktop ${VER} for macOS (universal: Apple Silicon + Intel), built from this fork. Original app by harry0703 (https://github.com/harry0703/MangoDisk).
 
           Not notarized (no Apple Developer account): drag MangoDisk to Applications, then right-click it > Open > Open the first time (or System Settings > Privacy & Security > Open Anyway)."
           fi
+      - name: Update combined release (mangodisk-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ALL=mangodisk-latest
+          gh release view "$ALL" >/dev/null 2>&1 || gh release create "$ALL" --target "$GITHUB_SHA" --title "MangoDisk - all platforms" --notes-file .github/combined-release-notes.md || true
+          gh release view "$ALL" --json assets -q '.assets[].name' | grep -- '-macOS-' | while read -r a; do gh release delete-asset "$ALL" "$a" -y; done
+          gh release upload "$ALL" rel/*.dmg --clobber
+          gh release edit "$ALL" --latest

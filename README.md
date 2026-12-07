@@ -1,7 +1,7 @@
 <p align="center">
   <a href="https://github.com/abaduchanna/MangoDisk/tree/android-apk"><b>Android Edition (APK)</b></a>
   ·
-  <a href="../../releases?q=android">Android releases</a>
+  <a href="../../releases/tag/mangodisk-latest">Download (Android · iOS · macOS)</a>
 </p>
 
 <blockquote>
