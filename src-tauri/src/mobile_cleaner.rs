@@ -5,8 +5,9 @@
 // uses the MANAGE_EXTERNAL_STORAGE ("All files access") grant.
 #![cfg(target_os = "android")]
 
+use crate::clean_core::{force_delete, is_safe_target, resolve_targets};
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -81,12 +82,16 @@ struct ScanState {
     running: AtomicBool,
     scanned: AtomicU64,
     result: Mutex<Option<ScanResult>>,
+    /// Every path the scan counted, per category. The UI list is capped for rendering,
+    /// but "Clean" must delete everything the totals include, so the full set lives here.
+    full: Mutex<HashMap<String, Vec<(String, u64)>>>,
 }
 
 static SCAN: LazyLock<ScanState> = LazyLock::new(|| ScanState {
     running: AtomicBool::new(false),
     scanned: AtomicU64::new(0),
     result: Mutex::new(None),
+    full: Mutex::new(HashMap::new()),
 });
 
 const CATEGORIES: &[&str] = &[
@@ -96,6 +101,7 @@ const CATEGORIES: &[&str] = &[
 
 struct Walker {
     lists: HashMap<String, Vec<JunkEntry>>,
+    full: HashMap<String, Vec<(String, u64)>>,
     counts: HashMap<String, u64>,
     bytes: HashMap<String, u64>,
     files_seen: u64,
@@ -107,6 +113,7 @@ impl Walker {
     fn new() -> Self {
         Walker {
             lists: CATEGORIES.iter().map(|c| (c.to_string(), Vec::new())).collect(),
+            full: HashMap::new(),
             counts: HashMap::new(),
             bytes: HashMap::new(),
             files_seen: 0,
@@ -118,6 +125,7 @@ impl Walker {
     fn push(&mut self, cat: &str, e: JunkEntry) {
         *self.counts.entry(cat.to_string()).or_insert(0) += 1;
         *self.bytes.entry(cat.to_string()).or_insert(0) += e.size;
+        self.full.entry(cat.to_string()).or_default().push((e.path.clone(), e.size));
         let list = match self.lists.get_mut(cat) {
             Some(l) => l,
             None => return,
@@ -262,6 +270,7 @@ fn scan_worker() {
     }
 
     let total = w.bytes.values().sum::<u64>();
+    *SCAN.full.lock().unwrap() = std::mem::take(&mut w.full);
     let result = ScanResult {
         done: true,
         scanned_files: w.files_seen,
@@ -359,48 +368,90 @@ pub fn mobile_scan_status() -> ScanStatus {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub struct CleanReport {
+    /// Items that are really gone from disk.
     deleted: u64,
+    /// Bytes the cleaner removed (counted per item, partial folder removals included).
     freed_bytes: u64,
+    /// Bytes the scan promised for the items that could not be removed.
+    blocked_bytes: u64,
+    /// Real change in free space on the volume, measured before/after with statvfs.
+    disk_freed_bytes: u64,
+    /// Items that Android or the file system refused to delete.
     failed: Vec<String>,
+    /// First few refusal reasons, so the UI can explain instead of guessing.
+    failed_reasons: Vec<String>,
 }
 
-#[command]
-pub fn mobile_clean_files(paths: Vec<String>) -> CleanReport {
-    let mut report = CleanReport { deleted: 0, freed_bytes: 0, failed: Vec::new() };
-    let root_prefix = PathBuf::from(SCAN_ROOT);
+fn free_bytes() -> u64 {
+    statvfs_totals(SCAN_ROOT).map(|(_, free)| free).unwrap_or(0)
+}
 
-    for raw in paths.into_iter().take(2000) {
+/// Delete every path in order, verifying each one is gone, and measure the real disk change.
+fn run_clean(targets: Vec<(String, u64)>) -> CleanReport {
+    let root = PathBuf::from(SCAN_ROOT);
+    let free_before = free_bytes();
+    let mut report = CleanReport::default();
+
+    for (raw, promised) in targets {
         let p = PathBuf::from(&raw);
-        // SAFETY: only delete inside the scan root, never the root itself
-        let canonical = p.canonicalize().unwrap_or(p.clone());
-        if canonical != root_prefix
-            && canonical.starts_with(&root_prefix)
-            && canonical.to_string_lossy().starts_with(SCAN_ROOT)
-        {
-            let size = if canonical.is_file() {
-                fs::metadata(&canonical).map(|m| m.len()).unwrap_or(0)
-            } else {
-                let (s, _) = dir_size(&canonical, 80_000);
-                s
-            };
-            let ok = if canonical.is_dir() {
-                fs::remove_dir_all(&canonical).is_ok()
-            } else {
-                fs::remove_file(&canonical).is_ok()
-            };
-            if ok {
-                report.deleted += 1;
-                report.freed_bytes += size;
-            } else {
+        // The parent is resolved so a symlinked folder cannot lead outside the scan root;
+        // the target itself is never followed.
+        let parent_ok = p
+            .parent()
+            .and_then(|d| d.canonicalize().ok())
+            .map(|d| d.starts_with(&root))
+            .unwrap_or(false);
+        if !parent_ok || !is_safe_target(&p, &root) {
+            report.blocked_bytes += promised;
+            report.failed.push(raw);
+            continue;
+        }
+        let out = force_delete(&p);
+        report.freed_bytes += out.freed;
+        match out.error {
+            None => report.deleted += 1,
+            Some(reason) => {
+                report.blocked_bytes += promised.saturating_sub(out.freed);
+                if report.failed_reasons.len() < 5 {
+                    report.failed_reasons.push(format!("{}: {}", raw.trim_start_matches(SCAN_ROOT), reason));
+                }
                 report.failed.push(raw);
             }
-        } else {
-            report.failed.push(raw);
         }
     }
+    report.disk_freed_bytes = free_bytes().saturating_sub(free_before);
     report
+}
+
+/// Clean by category selection: deletes everything the scan counted for the ticked
+/// categories (minus unticked rows), not only the capped rows the UI could render.
+#[command]
+pub fn mobile_clean_selection(cats: Vec<String>, exclude: Vec<String>, extra: Vec<String>) -> CleanReport {
+    let exclude: HashSet<String> = exclude.into_iter().collect();
+    let sizes: HashMap<String, u64> = {
+        let full = SCAN.full.lock().unwrap();
+        full.values().flatten().map(|(p, s)| (p.clone(), *s)).collect()
+    };
+    let paths = {
+        let full = SCAN.full.lock().unwrap();
+        resolve_targets(&full, &cats, &exclude, &extra)
+    };
+    let targets = paths
+        .into_iter()
+        .map(|p| {
+            let s = sizes.get(&p).copied().unwrap_or(0);
+            (p, s)
+        })
+        .collect();
+    run_clean(targets)
+}
+
+/// Clean an explicit list of paths (single large file, duplicates, app tools).
+#[command]
+pub fn mobile_clean_files(paths: Vec<String>) -> CleanReport {
+    run_clean(paths.into_iter().map(|p| (p, 0)).collect())
 }
 
 #[derive(Serialize)]

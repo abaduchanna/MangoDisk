@@ -13,7 +13,10 @@ const CATS = {
   large_files: { label: "Large files (50 MB+)", hint: "review carefully — NOT selected by default", def: false },
 };
 
-let selection = new Set();
+let selection = new Set();       // single rows ticked while their category is unticked
+let excluded = new Set();        // rows unticked while their category is ticked
+let catOn = new Set();           // categories ticked: Clean deletes ALL items the scan counted for them
+let scanData = null;
 let pollTimer = null;
 
 function invoke(cmd, args) {
@@ -76,7 +79,7 @@ async function startScan() {
   try {
     const started = await invoke("mobile_scan_start");
     if (!started) { banner("A scan is already running…", true); return; }
-    selection = new Set();
+    selection = new Set(); excluded = new Set(); catOn = new Set();
     $("results").classList.add("hidden");
     $("scanBtn").disabled = true;
     $("scanProg").classList.remove("hidden");
@@ -106,6 +109,8 @@ async function pollScan() {
 function renderResults(res) {
   const wrap = $("catList");
   wrap.innerHTML = "";
+  scanData = res;
+  selection = new Set(); excluded = new Set(); catOn = new Set();
   let any = false;
   for (const [key, meta] of Object.entries(CATS)) {
     const entries = res.categories[key] || [];
@@ -121,11 +126,15 @@ function renderResults(res) {
     head.innerHTML =
       '<h3><input type="checkbox" class="catchk" ' + (meta.def ? "checked" : "") + '></h3>' +
       '<span class="size">' + fmt(bytes) + "</span>";
+    if (meta.def) catOn.add(key);
     head.querySelector(".catchk").addEventListener("change", (ev) => {
+      if (ev.target.checked) catOn.add(key); else catOn.delete(key);
+      // a category toggle resets the per-row overrides inside it
       card.querySelectorAll(".item input").forEach((c) => {
         c.checked = ev.target.checked;
-        togglePath(c.dataset.path, c.checked);
+        selection.delete(c.dataset.path); excluded.delete(c.dataset.path);
       });
+      updateCleanBtn();
     });
     card.appendChild(head);
 
@@ -146,8 +155,7 @@ function renderResults(res) {
       chk.type = "checkbox";
       chk.dataset.path = it.path;
       chk.checked = meta.def;
-      if (meta.def) selection.add(it.path);
-      chk.addEventListener("change", () => togglePath(it.path, chk.checked));
+      chk.addEventListener("change", () => togglePath(key, it.path, chk.checked));
       const p = document.createElement("span");
       p.className = "p";
       p.textContent = it.path.replace(/^\/storage\/emulated\/0\//, "");
@@ -167,14 +175,33 @@ function renderResults(res) {
     $("totalFree").textContent = fmt(res.total_reclaimable);
     $("scanMeta").textContent =
       res.scanned_files.toLocaleString() + " files scanned" +
-      (res.truncated ? " · list capped at " + 400 + " items per category" : "");
+      (res.truncated ? " · preview shows 400 per category, Clean still removes every counted item" : "");
     $("results").classList.remove("hidden");
+    updateCleanBtn();
   }
 }
 
-function togglePath(p, on) {
-  if (on) selection.add(p); else selection.delete(p);
-  $("cleanBtn").textContent = "Clean Selected Items (" + selection.size + ")";
+function togglePath(cat, p, on) {
+  if (catOn.has(cat)) { if (on) excluded.delete(p); else excluded.add(p); }
+  else { if (on) selection.add(p); else selection.delete(p); }
+  updateCleanBtn();
+}
+
+// Selected size/count come from the scan totals, so the button always matches what Clean will delete.
+function selectedTotals() {
+  let n = 0, b = 0;
+  if (!scanData) return { n, b };
+  for (const k of catOn) { n += scanData.counts[k] || 0; b += scanData.bytes[k] || 0; }
+  const size = new Map();
+  for (const list of Object.values(scanData.categories)) list.forEach((it) => size.set(it.path, it.size));
+  excluded.forEach((p) => { n -= 1; b -= size.get(p) || 0; });
+  selection.forEach((p) => { n += 1; b += size.get(p) || 0; });
+  return { n: Math.max(n, 0), b: Math.max(b, 0) };
+}
+
+function updateCleanBtn() {
+  const t = selectedTotals();
+  $("cleanBtn").textContent = t.n ? "Clean Selected (" + t.n.toLocaleString() + " items · " + fmt(t.b) + ")" : "Clean Selected Items";
 }
 
 /* ---------- clean ---------- */
@@ -186,21 +213,38 @@ async function guardPerm() {
 
 async function cleanSelected() {
   if (!(await guardPerm())) return;
-  const paths = [...selection];
-  if (!paths.length) { banner("Nothing selected.", false); return; }
-  if (!confirm("Delete " + paths.length + " selected items from storage?\nThis cannot be undone.")) return;
+  const t = selectedTotals();
+  if (!t.n) { banner("Nothing selected.", false); return; }
+  if (!confirm("Delete " + t.n.toLocaleString() + " items (" + fmt(t.b) + ") from storage. This cannot be undone.")) return;
   $("cleanBtn").disabled = true;
+  $("cleanBtn").textContent = "Cleaning… do not close the app";
   try {
-    const r = await invoke("mobile_clean_files", { paths });
-    selection = new Set();
-    if (r.deleted) logHistory("clean", "Junk cleaned", r.deleted + " items", r.freed_bytes);
-    banner("Deleted " + r.deleted + " items · freed " + fmt(r.freed_bytes) + (r.failed.length ? " · " + r.failed.length + " failed" : ""), r.failed.length === 0);
+    const r = await invoke("mobile_clean_selection", {
+      cats: [...catOn], exclude: [...excluded], extra: [...selection],
+    });
+    showCleanReport(r, t.b);
     $("results").classList.add("hidden");
     $("scanHint").textContent = "Press Start Deep Scan again to see the updated numbers.";
     refreshOverview();
   } catch (e) { banner("Clean failed: " + e, false); }
   $("cleanBtn").disabled = false;
   $("cleanBtn").textContent = "Clean Selected Items";
+}
+
+// Honest report: promised vs really freed, and why anything was blocked.
+function showCleanReport(r, promised) {
+  selection = new Set(); excluded = new Set(); catOn = new Set();
+  if (r.deleted) logHistory("clean", "Junk cleaned", r.deleted.toLocaleString() + " items", r.freed_bytes);
+  let msg = "Freed " + fmt(r.freed_bytes) + " of " + fmt(promised) + " · " + r.deleted.toLocaleString() + " items removed";
+  if (r.disk_freed_bytes) msg += " · free space +" + fmt(r.disk_freed_bytes);
+  if (r.failed.length) {
+    msg += " · " + r.failed.length.toLocaleString() + " blocked by Android (" + fmt(r.blocked_bytes) + ")";
+    if (r.failed_reasons && r.failed_reasons.length) msg += " — " + r.failed_reasons[0];
+  }
+  banner(msg, r.failed.length === 0);
+  const b = $("banner");
+  clearTimeout(b._t);
+  b._t = setTimeout(() => b.classList.add("hidden"), r.failed.length ? 20000 : 10000);
 }
 
 async function cleanAppCache() {

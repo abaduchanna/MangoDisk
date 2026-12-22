@@ -28,6 +28,11 @@ jobs:
           rustflags: ""
           override: false
 
+      - name: Unit-test the cleaner core
+        run: |
+          rustc --edition 2021 --test src-tauri/src/clean_core.rs -o /tmp/clean_core_test
+          /tmp/clean_core_test
+
       - name: Install node deps (tauri CLI + shim)
         run: npm install --no-audit --no-fund
 
