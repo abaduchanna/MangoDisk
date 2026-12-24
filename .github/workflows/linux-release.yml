@@ -1,0 +1,73 @@
+name: Linux release (fork build)
+
+# Builds the desktop app for Linux and adds the AppImage and .deb to the
+# combined "mangodisk-latest" release, next to the Mac, Android and iOS files.
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ "**.md" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libxdo-dev \
+            build-essential \
+            curl wget file xdg-utils binutils python3 \
+            patchelf
+          sudo apt-get install -y -q xvfb imagemagick
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri:build:linux
+      - name: Start the packaged app
+        run: |
+          app=$(ls target/release/bundle/appimage/*.AppImage)
+          chmod +x "$app"
+          export DISPLAY=:99; Xvfb :99 -screen 0 1440x900x24 & sleep 2
+          DISPLAY=:99 APPIMAGE_EXTRACT_AND_RUN=1 "$app" > app.log 2>&1 &
+          pid=$!
+          sleep 25
+          DISPLAY=:99 import -window root screen.png || true
+          cat app.log
+          kill -0 $pid || { echo "::error::MangoDisk closed during startup"; exit 1; }
+          kill $pid
+      - name: Keep the startup screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen-Linux
+          path: |
+            screen.png
+            app.log
+          retention-days: 5
+          if-no-files-found: ignore
+      - name: Add to the combined release
+        run: |
+          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          ALL=mangodisk-latest
+          mkdir rel
+          cp target/release/bundle/appimage/*.AppImage "rel/MangoDisk-Linux-${VER}-x64.AppImage"
+          cp target/release/bundle/deb/*.deb "rel/MangoDisk-Linux-${VER}-x64.deb"
+          gh release view "$ALL" --json assets -q '.assets[].name' | grep -- '-Linux-' | while read -r a; do gh release delete-asset "$ALL" "$a" -y; done
+          gh release upload "$ALL" rel/* --clobber
